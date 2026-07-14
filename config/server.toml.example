@@ -1,0 +1,8 @@
+# Listen on all interfaces. Limit access with the Ubuntu firewall.
+listen = "0.0.0.0:9845"
+
+# Generate a long random value, for example: openssl rand -hex 32
+auth_token = "change-me"
+
+sample_interval_seconds = 2
+

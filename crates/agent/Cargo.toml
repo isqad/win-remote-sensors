@@ -1,0 +1,29 @@
+[package]
+name = "remote-sensors-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum = "0.7"
+remote-sensors-protocol = { path = "../protocol" }
+serde.workspace = true
+tokio = { version = "1.40", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
+toml.workspace = true
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[package.metadata.deb]
+name = "win-remote-sensors-agent"
+maintainer = "Remote Sensors contributors"
+depends = "$auto"
+section = "utils"
+priority = "optional"
+maintainer-scripts = "../../packaging/linux/scripts"
+assets = [
+    ["target/release/remote-sensors-agent", "usr/bin/", "755"],
+    ["../../packaging/linux/remote-sensors-agent.service", "lib/systemd/system/", "644"],
+    ["../../config/server.toml.example", "etc/win-remote-sensors/server.toml", "600"],
+]
+conf-files = ["/etc/win-remote-sensors/server.toml"]
