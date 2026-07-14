@@ -36,7 +36,9 @@ async fn main() -> Result<()> {
         Config::default()
     };
     if config.auth_token.is_empty() {
-        tracing::warn!("auth_token is empty; API is accessible to the local network without authentication");
+        tracing::warn!(
+            "auth_token is empty; API is accessible to the local network without authentication"
+        );
     }
 
     let state = AppState {
@@ -105,7 +107,9 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> impl Into
 }
 
 async fn shutdown_signal() {
-    let ctrl_c = async { tokio::signal::ctrl_c().await.ok(); };
+    let ctrl_c = async {
+        tokio::signal::ctrl_c().await.ok();
+    };
     #[cfg(unix)]
     let terminate = async {
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())

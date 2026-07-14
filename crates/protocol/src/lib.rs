@@ -55,4 +55,3 @@ impl MetricsSnapshot {
             .max_by(f32::total_cmp)
     }
 }
-

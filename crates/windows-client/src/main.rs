@@ -1,3 +1,5 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod config;
 
 #[cfg(not(windows))]
@@ -27,11 +29,11 @@ mod windows_app {
                 },
                 WindowsAndMessaging::{
                     CreateIcon, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow,
-                    DispatchMessageW, GetMessageW, MessageBoxW, PostMessageW, PostQuitMessage,
-                    RegisterClassW, TranslateMessage, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT,
-                    HICON, IDC_ARROW, IDNO, IDYES, LoadCursorW, MB_ICONINFORMATION,
-                    MB_ICONQUESTION, MB_OK, MB_YESNO, MSG, WINDOW_EX_STYLE, WM_APP, WM_CLOSE,
-                    WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPED,
+                    DispatchMessageW, GetMessageW, LoadCursorW, MessageBoxW, PostMessageW,
+                    PostQuitMessage, RegisterClassW, TranslateMessage, CS_HREDRAW, CS_VREDRAW,
+                    CW_USEDEFAULT, HICON, IDC_ARROW, IDYES, MB_ICONINFORMATION, MB_ICONQUESTION,
+                    MB_OK, MB_YESNO, MSG, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY,
+                    WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPED,
                 },
             },
         },
@@ -45,7 +47,9 @@ mod windows_app {
     struct ClientState {
         latest: Option<MetricsSnapshot>,
         error: Option<String>,
-        icon: Option<HICON>,
+        // Win32 handles are !Send in windows-rs. Only the UI thread dereferences
+        // this value; storing its address keeps the shared metrics state Send.
+        icon: Option<usize>,
         updated_at: Option<SystemTime>,
     }
 
@@ -79,11 +83,11 @@ mod windows_app {
                 0,
                 None,
                 None,
-                Some(HINSTANCE(instance.0)),
+                instance,
                 None,
             )?;
             update_tray(window, true);
-            start_polling(window, config);
+            start_polling(window.0 as usize, config);
 
             let mut message = MSG::default();
             while GetMessageW(&mut message, None, 0, 0).as_bool() {
@@ -101,7 +105,7 @@ mod windows_app {
             .join("client.toml"))
     }
 
-    fn start_polling(window: HWND, config: Config) {
+    fn start_polling(window_address: usize, config: Config) {
         std::thread::spawn(move || {
             let client = match reqwest::blocking::Client::builder()
                 .timeout(config.request_timeout())
@@ -110,7 +114,10 @@ mod windows_app {
                 Ok(client) => client,
                 Err(error) => {
                     set_error(format!("HTTP client: {error}"));
-                    unsafe { let _ = PostMessageW(Some(window), WM_METRICS, WPARAM(0), LPARAM(0)); }
+                    unsafe {
+                        let window = HWND(window_address as *mut _);
+                        let _ = PostMessageW(window, WM_METRICS, WPARAM(0), LPARAM(0));
+                    }
                     return;
                 }
             };
@@ -119,7 +126,10 @@ mod windows_app {
                 if !config.auth_token.is_empty() {
                     request = request.bearer_auth(&config.auth_token);
                 }
-                match request.send().and_then(|response| response.error_for_status()) {
+                match request
+                    .send()
+                    .and_then(|response| response.error_for_status())
+                {
                     Ok(response) => match response.json::<MetricsSnapshot>() {
                         Ok(metrics) => {
                             if let Some(state) = STATE.get() {
@@ -133,7 +143,10 @@ mod windows_app {
                     },
                     Err(error) => set_error(format!("connection failed: {error}")),
                 }
-                unsafe { let _ = PostMessageW(Some(window), WM_METRICS, WPARAM(0), LPARAM(0)); }
+                unsafe {
+                    let window = HWND(window_address as *mut _);
+                    let _ = PostMessageW(window, WM_METRICS, WPARAM(0), LPARAM(0));
+                }
                 std::thread::sleep(config.poll_interval());
             }
         });
@@ -162,7 +175,7 @@ mod windows_app {
                     WM_LBUTTONUP => show_details(window),
                     WM_RBUTTONUP => {
                         let answer = MessageBoxW(
-                            Some(window),
+                            window,
                             w!("Exit Remote Sensors?"),
                             w!("Remote Sensors"),
                             MB_YESNO | MB_ICONQUESTION,
@@ -189,10 +202,16 @@ mod windows_app {
     }
 
     unsafe fn update_tray(window: HWND, add: bool) {
-        let Some(state_lock) = STATE.get() else { return };
+        let Some(state_lock) = STATE.get() else {
+            return;
+        };
         let mut state = state_lock.lock().unwrap_or_else(|p| p.into_inner());
         let offline = state.error.is_some();
-        let usage = state.latest.as_ref().map(|m| m.cpu.usage_percent).unwrap_or(0.0);
+        let usage = state
+            .latest
+            .as_ref()
+            .map(|m| m.cpu.usage_percent)
+            .unwrap_or(0.0);
         let icon = make_icon(usage, offline);
         let tooltip = tooltip(&state);
         let mut data = NOTIFYICONDATAW {
@@ -207,22 +226,22 @@ mod windows_app {
         copy_wide(&tooltip, &mut data.szTip);
         let operation = if add { NIM_ADD } else { NIM_MODIFY };
         let _ = Shell_NotifyIconW(operation, &data);
-        if let Some(old_icon) = state.icon.replace(icon) {
-            let _ = DestroyIcon(old_icon);
+        if let Some(old_icon) = state.icon.replace(icon.0 as usize) {
+            let _ = DestroyIcon(HICON(old_icon as *mut _));
         }
     }
 
     unsafe fn remove_tray(window: HWND) {
-        let mut data = NOTIFYICONDATAW {
+        let data = NOTIFYICONDATAW {
             cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: window,
             uID: TRAY_ID,
             ..Default::default()
         };
-        let _ = Shell_NotifyIconW(NIM_DELETE, &mut data);
+        let _ = Shell_NotifyIconW(NIM_DELETE, &data);
         if let Some(state) = STATE.get() {
             if let Some(icon) = state.lock().unwrap_or_else(|p| p.into_inner()).icon.take() {
-                let _ = DestroyIcon(icon);
+                let _ = DestroyIcon(HICON(icon as *mut _));
             }
         }
     }
@@ -237,7 +256,7 @@ mod windows_app {
             .unwrap_or_else(|| "No data".into());
         let wide = to_wide(&text);
         let _ = MessageBoxW(
-            Some(window),
+            window,
             PCWSTR(wide.as_ptr()),
             w!("Remote Sensors"),
             MB_OK | MB_ICONINFORMATION,
@@ -261,21 +280,36 @@ mod windows_app {
             .hottest_temperature()
             .map(|value| format!(" Temp {value:.0} C"))
             .unwrap_or_default();
-        format!("{} | CPU {:.0}%{gpu}{temperature}", metrics.hostname, metrics.cpu.usage_percent)
+        format!(
+            "{} | CPU {:.0}%{gpu}{temperature}",
+            metrics.hostname, metrics.cpu.usage_percent
+        )
     }
 
     fn details(state: &ClientState) -> String {
         let Some(metrics) = &state.latest else {
-            return state.error.clone().unwrap_or_else(|| "Connecting...".into());
+            return state
+                .error
+                .clone()
+                .unwrap_or_else(|| "Connecting...".into());
         };
         let mut lines = vec![
             format!("Host: {}", metrics.hostname),
-            format!("CPU: {:.1}% ({} cores)", metrics.cpu.usage_percent, metrics.cpu.logical_cores),
+            format!(
+                "CPU: {:.1}% ({} cores)",
+                metrics.cpu.usage_percent, metrics.cpu.logical_cores
+            ),
             format!("RAM: {:.1}%", metrics.memory.usage_percent),
         ];
         for gpu in &metrics.gpus {
-            let usage = gpu.usage_percent.map(|v| format!("{v:.1}%")).unwrap_or_else(|| "n/a".into());
-            let temp = gpu.temperature_celsius.map(|v| format!("{v:.0} C")).unwrap_or_else(|| "n/a".into());
+            let usage = gpu
+                .usage_percent
+                .map(|v| format!("{v:.1}%"))
+                .unwrap_or_else(|| "n/a".into());
+            let temp = gpu
+                .temperature_celsius
+                .map(|v| format!("{v:.0} C"))
+                .unwrap_or_else(|| "n/a".into());
             lines.push(format!("GPU {}: {usage}, {temp}", gpu.name));
         }
         if let Some(value) = metrics.hottest_temperature() {
@@ -299,7 +333,13 @@ mod windows_app {
                 let (red, green, blue) = if offline {
                     (210, 45, 45)
                 } else if active {
-                    if usage >= 85.0 { (235, 70, 55) } else if usage >= 60.0 { (240, 175, 40) } else { (55, 200, 100) }
+                    if usage >= 85.0 {
+                        (235, 70, 55)
+                    } else if usage >= 60.0 {
+                        (240, 175, 40)
+                    } else {
+                        (55, 200, 100)
+                    }
                 } else {
                     (45, 55, 65)
                 };
@@ -309,8 +349,16 @@ mod windows_app {
                 pixels[offset + 3] = 255;
             }
         }
-        CreateIcon(None, SIZE as i32, SIZE as i32, 1, 32, and_mask.as_ptr(), pixels.as_ptr())
-            .unwrap_or_default()
+        CreateIcon(
+            None,
+            SIZE as i32,
+            SIZE as i32,
+            1,
+            32,
+            and_mask.as_ptr(),
+            pixels.as_ptr(),
+        )
+        .unwrap_or_default()
     }
 
     fn to_wide(value: &str) -> Vec<u16> {
@@ -331,4 +379,3 @@ fn main() {
         eprintln!("Remote Sensors failed: {error:#}");
     }
 }
-

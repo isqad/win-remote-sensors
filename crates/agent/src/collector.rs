@@ -41,7 +41,8 @@ impl Collector {
             .unwrap_or(0.0);
         self.previous_cpu = Some(current_cpu);
 
-        let meminfo = fs::read_to_string("/proc/meminfo").context("failed to read /proc/meminfo")?;
+        let meminfo =
+            fs::read_to_string("/proc/meminfo").context("failed to read /proc/meminfo")?;
         let (total_bytes, available_bytes) = parse_memory(&meminfo)?;
         let used_bytes = total_bytes.saturating_sub(available_bytes);
         let memory_percent = if total_bytes == 0 {
@@ -147,7 +148,9 @@ fn collect_temperatures() -> Vec<Temperature> {
     let mut result = Vec::new();
     for directory in glob_dirs("/sys/class/hwmon", "hwmon") {
         let chip = read_trimmed(directory.join("name")).unwrap_or_else(|| "hwmon".into());
-        let Ok(entries) = fs::read_dir(&directory) else { continue };
+        let Ok(entries) = fs::read_dir(&directory) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let filename = entry.file_name().to_string_lossy().into_owned();
             let Some(index) = filename
@@ -188,7 +191,9 @@ fn collect_nvidia_gpus() -> Vec<GpuMetrics> {
             "--format=csv,noheader,nounits",
         ])
         .output();
-    let Ok(output) = output else { return Vec::new() };
+    let Ok(output) = output else {
+        return Vec::new();
+    };
     if !output.status.success() {
         return Vec::new();
     }
@@ -216,8 +221,8 @@ fn collect_drm_gpus() -> Vec<GpuMetrics> {
         .filter(|card| card.join("device").exists())
         .map(|card| {
             let device = card.join("device");
-            let usage_percent = read_trimmed(device.join("gpu_busy_percent"))
-                .and_then(|value| value.parse().ok());
+            let usage_percent =
+                read_trimmed(device.join("gpu_busy_percent")).and_then(|value| value.parse().ok());
             let memory_used_bytes = read_trimmed(device.join("mem_info_vram_used"))
                 .and_then(|value| value.parse().ok());
             let memory_total_bytes = read_trimmed(device.join("mem_info_vram_total"))
@@ -244,14 +249,20 @@ fn glob_dirs(parent: &str, prefix: &str) -> Vec<PathBuf> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir() || kind.is_symlink()))
+        .filter(|entry| {
+            entry
+                .file_type()
+                .is_ok_and(|kind| kind.is_dir() || kind.is_symlink())
+        })
         .filter(|entry| entry.file_name().to_string_lossy().starts_with(prefix))
         .map(|entry| entry.path())
         .collect()
 }
 
 fn read_trimmed(path: impl AsRef<Path>) -> Option<String> {
-    fs::read_to_string(path).ok().map(|value| value.trim().to_owned())
+    fs::read_to_string(path)
+        .ok()
+        .map(|value| value.trim().to_owned())
 }
 
 #[cfg(test)]
@@ -260,8 +271,14 @@ mod tests {
 
     #[test]
     fn calculates_cpu_delta() {
-        let previous = CpuTicks { idle: 40, total: 100 };
-        let current = CpuTicks { idle: 60, total: 200 };
+        let previous = CpuTicks {
+            idle: 40,
+            total: 100,
+        };
+        let current = CpuTicks {
+            idle: 60,
+            total: 200,
+        };
         assert_eq!(cpu_usage(previous, current), 80.0);
     }
 
@@ -271,4 +288,3 @@ mod tests {
         assert_eq!(parse_memory(input).unwrap(), (1_024_000, 256_000));
     }
 }
-

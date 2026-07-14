@@ -37,4 +37,3 @@ impl Config {
         Duration::from_secs(self.sample_interval_seconds)
     }
 }
-

@@ -36,8 +36,14 @@ impl Config {
             .with_context(|| format!("failed to read {}", path.display()))?;
         let config: Self = toml::from_str(&raw)
             .with_context(|| format!("invalid configuration in {}", path.display()))?;
-        anyhow::ensure!(config.poll_interval_seconds > 0, "poll interval must be positive");
-        anyhow::ensure!(config.request_timeout_seconds > 0, "request timeout must be positive");
+        anyhow::ensure!(
+            config.poll_interval_seconds > 0,
+            "poll interval must be positive"
+        );
+        anyhow::ensure!(
+            config.request_timeout_seconds > 0,
+            "request timeout must be positive"
+        );
         Ok(config)
     }
 
@@ -59,4 +65,3 @@ auth_token = "change-me"
 poll_interval_seconds = 2
 request_timeout_seconds = 3
 "#;
-
